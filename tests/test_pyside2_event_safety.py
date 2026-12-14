@@ -109,6 +109,8 @@ class TestPySide2EventSafety(unittest.TestCase):
             editor.setPlainText("hello")
             editor.selectAll()
             real_menu = QMenu(editor)
+            fallback_menu = editor._build_fallback_context_menu()
+            fallback_menu.exec_ = Mock(return_value=None)
             with (
                 patch.object(editor, "createStandardContextMenu", return_value=real_menu),
                 patch.object(
@@ -118,7 +120,7 @@ class TestPySide2EventSafety(unittest.TestCase):
                         "Internal C++ object (PySide2.QtWidgets.QMenu) already deleted."
                     ),
                 ) as mock_actions,
-                patch.object(real_menu, "exec_") as mock_exec,
+                patch.object(editor, "_build_fallback_context_menu", return_value=fallback_menu),
                 patch.object(real_menu, "deleteLater") as mock_delete_later,
             ):
                 event = QContextMenuEvent(
@@ -128,8 +130,26 @@ class TestPySide2EventSafety(unittest.TestCase):
                 )
                 editor.contextMenuEvent(event)
                 mock_actions.assert_called()
-                mock_exec.assert_not_called()
                 mock_delete_later.assert_called_once_with()
+                fallback_menu.exec_.assert_called_once_with(QPoint(10, 10))
+                action_texts = [a.text() for a in fallback_menu.actions()]
+                for expected in ("Selection to tab", "Cut", "Copy", "Paste", "Select All"):
+                    self.assertIn(expected, action_texts)
+        finally:
+            editor.deleteLater()
+
+    def test_input_context_menu_without_global_pos_uses_cursor_pos(self):
+        editor = inputClass(None)
+        try:
+            real_menu = QMenu(editor)
+            event = Mock(spec=["type"])
+            with (
+                patch.object(editor, "createStandardContextMenu", return_value=real_menu),
+                patch.object(real_menu, "exec_") as mock_exec,
+                patch("multi_script_editor.core.base_text_widget.QCursor.pos", return_value=QPoint(42, 84)),
+            ):
+                editor.contextMenuEvent(event)
+                mock_exec.assert_called_once_with(QPoint(42, 84))
         finally:
             editor.deleteLater()
 
@@ -167,7 +187,12 @@ class TestPySide2EventSafety(unittest.TestCase):
             fake_menu.actions.side_effect = RuntimeError(
                 "Internal C++ object (PySide2.QtWidgets.QMenu) already deleted."
             )
-            with patch.object(output, "createStandardContextMenu", return_value=fake_menu):
+            fallback_menu = output._build_fallback_context_menu()
+            fallback_menu.exec_ = Mock(return_value=None)
+            with (
+                patch.object(output, "createStandardContextMenu", return_value=fake_menu),
+                patch.object(output, "_build_fallback_context_menu", return_value=fallback_menu),
+            ):
                 event = QContextMenuEvent(
                     QContextMenuEvent.Mouse,
                     QPoint(1, 1),
@@ -177,6 +202,10 @@ class TestPySide2EventSafety(unittest.TestCase):
             fake_menu.actions.assert_called()
             fake_menu.exec_.assert_not_called()
             fake_menu.deleteLater.assert_called_once_with()
+            fallback_menu.exec_.assert_called_once_with(QPoint(10, 10))
+            action_texts = [a.text() for a in fallback_menu.actions()]
+            for expected in ("Copy", "Select All", "Output to tab", "Save output to..."):
+                self.assertIn(expected, action_texts)
         finally:
             output.deleteLater()
 
