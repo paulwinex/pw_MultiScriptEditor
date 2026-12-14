@@ -1278,12 +1278,18 @@ class inputClass(BaseTextWidgetMixin, QPlainTextEdit):
 
     def createStandardContextMenu(self):
         menu = super(inputClass, self).createStandardContextMenu()
+        if menu is None:
+            return None
         handlers = {
             'Cut': self.cut,
             'Copy': self.copy,
             'Paste': self.paste,
         }
-        for action in menu.actions():
+        try:
+            actions = menu.actions()
+        except RuntimeError:
+            return None
+        for action in actions:
             name = action.text().replace('&', '').split('\t', 1)[0]
             handler = handlers.get(name)
             if handler is None:
@@ -2875,6 +2881,8 @@ class inputClass(BaseTextWidgetMixin, QPlainTextEdit):
 
     def mousePressEvent(self, event):
         self._cancel_pending_autocomplete()
+        if not hasattr(event, 'button'):
+            return
 
         if event.modifiers() & Qt.ControlModifier:
             # Add cursor on Ctrl+Click

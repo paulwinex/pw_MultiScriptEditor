@@ -247,6 +247,8 @@ class ExplorerTreeView(QTreeView):
     navigate_parent_requested = Signal()
 
     def mousePressEvent(self, event):
+        if not hasattr(event, 'button'):
+            return
         if event.button() == Qt.MiddleButton:
             idx = self.indexAt(event.pos())
             if idx.isValid():
@@ -436,6 +438,8 @@ class FileBrowserTree(ExplorerTreeView):
         self.root_loaded.emit(self._current_root)
 
     def mousePressEvent(self, event):
+        if not hasattr(event, 'button'):
+            return
         self._pressed_index = self.indexAt(event.pos())
         self._pressed_index_was_expanded = (
             self._pressed_index.isValid()

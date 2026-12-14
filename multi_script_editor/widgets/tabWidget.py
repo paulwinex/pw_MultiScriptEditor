@@ -410,6 +410,8 @@ class tabWidgetClass(QTabWidget):
         """Claim Ctrl+Tab and Ctrl+W before host ApplicationShortcuts while focused."""
         if getattr(self.p, '_isolated', False):
             return False
+        if not (hasattr(event, 'key') and hasattr(event, 'modifiers')):
+            return False
         mods = event.modifiers()
         if not (mods & Qt.ControlModifier) or (mods & (Qt.AltModifier | Qt.MetaModifier)):
             return False
@@ -464,12 +466,18 @@ class tabWidgetClass(QTabWidget):
         if event_type not in _FILTERED_EVENT_TYPES:
             return False
 
-        if event_type == QEvent.KeyPress and obj == getattr(self, '_rename_edit', None) and event.key() == Qt.Key_Escape:
+        if (
+            event_type == QEvent.KeyPress
+            and obj == getattr(self, '_rename_edit', None)
+            and hasattr(event, 'key')
+            and event.key() == Qt.Key_Escape
+        ):
             self.finishRename(commit=False)
             return True
 
         if (
             event_type == QEvent.MouseButtonDblClick
+            and hasattr(event, 'button')
             and event.button() == Qt.LeftButton
             and obj is self.tabBar()
         ):
@@ -487,7 +495,7 @@ class tabWidgetClass(QTabWidget):
             QEvent.MouseButtonPress,
             QEvent.MouseButtonRelease,
             QEvent.MouseButtonDblClick,
-        ) and event.button() == Qt.MiddleButton:
+        ) and hasattr(event, 'button') and event.button() == Qt.MiddleButton:
             if getattr(self, '_rename_edit', None):
                 return True
             # Check if click is on the tab bar or one of its children
@@ -529,7 +537,7 @@ class tabWidgetClass(QTabWidget):
                 return True
 
         if event_type == QEvent.KeyPress:
-            if not self._is_event_inside_editor(obj):
+            if not self._is_event_inside_editor(obj) or not hasattr(event, 'key'):
                 return False
             key = event.key()
             if key == Qt.Key_Control and not self._ctrl_pressed:
@@ -544,7 +552,8 @@ class tabWidgetClass(QTabWidget):
                     self.show_tab_numbers(True)
             elif (
                 key in (Qt.Key_PageUp, Qt.Key_PageDown)
-                and event.modifiers() & Qt.ControlModifier
+                and hasattr(event, 'modifiers')
+                and (event.modifiers() & Qt.ControlModifier)
             ):
                 previous_index = self.currentIndex()
                 QTimer.singleShot(
@@ -554,7 +563,7 @@ class tabWidgetClass(QTabWidget):
                     ),
                 )
         elif event_type == QEvent.KeyRelease:
-            if event.key() == Qt.Key_Control and self._ctrl_pressed:
+            if hasattr(event, 'key') and event.key() == Qt.Key_Control and self._ctrl_pressed:
                 self._ctrl_pressed = False
                 self.show_tab_numbers(False)
         elif event_type == QEvent.FocusOut:

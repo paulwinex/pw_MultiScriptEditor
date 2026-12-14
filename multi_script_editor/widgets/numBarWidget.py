@@ -333,6 +333,8 @@ class lineNumberBarClass(QWidget):
         QWidget.leaveEvent(self, event)
 
     def mousePressEvent(self, event):
+        if not hasattr(event, 'button'):
+            return
         if event.button() == Qt.LeftButton:
             block = self._block_at_y(event.y())
             if block is not None:
