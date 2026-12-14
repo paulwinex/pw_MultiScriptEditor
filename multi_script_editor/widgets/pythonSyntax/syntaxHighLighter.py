@@ -1,157 +1,113 @@
-try:
-    from PySide.QtCore import *
-    from PySide.QtGui import *
-except:
-    from PySide2.QtCore import *
-    from PySide2.QtGui import *
-    from PySide2.QtWidgets import *
 import re
-import design
-import keywords
+
+from multi_script_editor.vendor.Qt.QtGui import QBrush, QColor, QFont, QSyntaxHighlighter, QTextCharFormat
+from multi_script_editor.widgets.pythonSyntax import design, keywords
+from multi_script_editor.widgets.pythonSyntax.highlighter_utils import apply_multiline_highlighting
 
 
-class PythonHighlighterClass (QSyntaxHighlighter):
+_TRI_SINGLE_RE = re.compile("'''")
+_TRI_DOUBLE_RE = re.compile('"""')
+_WHITESPACE_RE = re.compile(r"\s+")
+
+
+def _build_python_token_regex():
+    kw_pat = '|'.join(re.escape(kw) for kw in keywords.syntax['keywords'])
+    def_pat = '|'.join(re.escape(kw) for kw in keywords.syntax['definition'])
+    extra_pat = '|'.join(re.escape(kw) for kw in keywords.syntax['extras'])
+    return re.compile(
+        r'(?P<comment>#[^\n]*)'
+        r'|(?P<string>(?:[rRbBuUfF]{1,2})?(?:"[^"\\]*(?:\\.[^"\\]*)*"|\'[^\'\\]*(?:\\.[^\'\\]*)*\'))'
+        r'|(?P<definition>\b(?:' + def_pat + r')\b)'
+        r'|(?P<keyword>\b(?:' + kw_pat + r')\b)'
+        r'|(?P<extra>(?<!\.)\b(?:' + extra_pat + r')\b)'
+        r'|(?P<method>\b[A-Za-z_]\w*(?=\())'
+        r'|(?P<digit>\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.[\d_]*)?(?:[eE][+-]?\d[\d_]*)?)\b)'
+        r'|(?P<brace>[\{\}\(\)\[\]])'
+        r'|(?P<operator>[~!@$%^&*()\-+=])'
+    )
+
+
+_PYTHON_TOKEN_RE = _build_python_token_regex()
+
+
+class PythonHighlighterClass(QSyntaxHighlighter):
     def __init__(self, document, colors=None):
-        QSyntaxHighlighter.__init__(self, document)
-
         if colors:
             self.colors = colors
         else:
             self.colors = design.getColors()
 
-        # Multi line comments
-        self.tri_single = (QRegExp("'''"), 1, self.getStyle(self.colors['docstring']))
-        self.tri_double = (QRegExp('"""'), 2, self.getStyle(self.colors['docstring']))
+        # Multi-line strings / docstrings
+        docstring_format = self.getStyle(self.colors['docstring'])
+        self.tri_single = (_TRI_SINGLE_RE, 1, docstring_format)
+        self.tri_double = (_TRI_DOUBLE_RE, 2, docstring_format)
 
-        rules = []
-        # defaults
-        # rules += [(r".*", 0, self.getStyle(self.colors['default'], False))]
-        # Keywords
-        rules += [('\\b%s\\b' % w, 0, self.getStyle(self.colors['keywords'], True))
-            for w in keywords.syntax['keywords']]
-        # Methods
-        rules += [("\\b[A-Za-z0-9_]+(?=\\()", 0, self.getStyle(self.colors['methods'], False))]
-        # Operators
-        rules += [(r'[~!@$%^&*()-+=]', 0, self.getStyle(self.colors['operator']))]
-        #    for o in pythonSyntax.syntax['operators']]
-        #Braces
-        rules += [(r'%s' % b, 0, self.getStyle(self.colors['brace']))
-            for b in keywords.syntax['braces']]
-        # Definition
-        rules += [("\\b%s\\b" % b, 0, self.getStyle(self.colors['definition'], True))
-            for b in keywords.syntax['definition']]
-        # Extra
-        rules += [("\\b%s\\b" % b, 0, self.getStyle(self.colors['extra']))
-            for b in keywords.syntax['extras']]
+        # Cache formats used in highlightBlock
+        self.default_format = self.getStyle(self.colors['default'])
+        self.comment_format = self.getStyle(self.colors['comment'])
+        self.whitespace_regex = _WHITESPACE_RE
+        self.whitespace_format = self.getStyle(self.colors['whitespace'])
 
-        # Comment
-        # rules += [(r'#([.*]+|[^#]*)', 0, self.getStyle(design.comment))]
+        self._group_formats = {
+            'comment': self.comment_format,
+            'string': self.getStyle(self.colors['string']),
+            'definition': self.getStyle(self.colors['definition'], True),
+            'keyword': self.getStyle(self.colors['keywords'], True),
+            'extra': self.getStyle(self.colors['extra']),
+            'method': self.getStyle(self.colors['methods'], False),
+            'digit': self.getStyle(self.colors['digits']),
+            'brace': self.getStyle(self.colors['brace']),
+            'operator': self.getStyle(self.colors['operator']),
+            'whitespace': self.whitespace_format,
+        }
 
-        # Digits
-        rules += [(r"\b[\d]+\b", 0, self.getStyle(self.colors['digits']))]
-            # ("(?:^|[^A-Za-z])([\d|\.]*\d+)", 0, self.getStyle(design.digits)),
-
-
-        # Double-quoted string
-        rules += [(r'[ru]?"[^"\\]*(\\.[^"\\]*)*"', 0, self.getStyle(self.colors['string']))]
-
-        # Single-quoted string
-        rules += [(r"[ru]?'[^'\\]*(\\.[^'\\]*)*'", 0, self.getStyle(self.colors['string']))]
-
-
-        # Build a QRegExp for each pattern
-        self.rules = [(QRegExp(pat), index, fmt) for (pat, index, fmt) in rules]
-        # self.rehighlight()
-
+        QSyntaxHighlighter.__init__(self, document)
 
     def getStyle(self, color, bold=False):
-        brush = QBrush( QColor(*color))
+        brush = QBrush(QColor(*color))
         f = QTextCharFormat()
         if bold:
-            f.setFontWeight( QFont.Bold )
-        f.setForeground( brush )
+            f.setFontWeight(QFont.Bold)
+        f.setForeground(brush)
         return f
 
     def highlightBlock(self, text):
-        """Apply syntax highlighting to the given block of text.
-        """
-        defFormat = self.getStyle(self.colors['default'])
-        self.setFormat(0, len(text), defFormat)
+        """Apply syntax highlighting to the given block of text."""
+        self.setFormat(0, len(text), self.default_format)
 
-        # Do other syntax formatting
-        for expression, nth, format in self.rules:
-            index = expression.indexIn(text, 0)
-            # print expression, index
-            while index >= 0:
-                # We actually want the index of the nth match
-                index = expression.pos(nth)
-                length = len(expression.cap(nth))
-                self.setFormat(index, length, format)
-                index = expression.indexIn(text, index + length)
-
-
-        strings = re.findall(r'(".*?")|(\'.*?\')', text)
-        if '#' in text:
-            copy = text
-            if strings:
-                pat = []
-                for s in strings:
-                    for match in s:
-                        if match:
-                            pat.append(match)
-                for s in pat:
-                    copy = copy.replace(s, '_'*len(s))
-            if '#' in copy:
-                index = copy.index('#')
-                length = len(copy) - index
-                self.setFormat(index, length, self.getStyle(self.colors['comment']))
+        group_formats = self._group_formats
+        for match in _PYTHON_TOKEN_RE.finditer(text):
+            start, end = match.span()
+            if end > start:
+                self.setFormat(start, end - start, group_formats[match.lastgroup])
 
         self.setCurrentBlockState(0)
 
-        # Do multi-line strings
-        in_multiline = self.match_multiline(text, *self.tri_single)
-        if not in_multiline:
-            in_multiline = self.match_multiline(text, *self.tri_double)
+        prev_state = self.previousBlockState()
+        has_tri_single = "'''" in text
+        has_tri_double = '"""' in text
+        touched_multiline = False
 
-
-    def match_multiline(self, text, delimiter, in_state, style):
-        """Do highlighting of multi-line strings. ``delimiter`` should be a
-        ``QRegExp`` for triple-single-quotes or triple-double-quotes, and
-        ``in_state`` should be a unique integer to represent the corresponding
-        state changes when inside those strings. Returns True if we're still
-        inside a multi-line string when this function is finished. """
-        # If inside triple-single quotes, start at 0
-        if self.previousBlockState() == in_state:
-            start = 0
-            add = 0
-        # Otherwise, look for the delimiter on this line
+        if prev_state == 1 or has_tri_single:
+            in_multiline = apply_multiline_highlighting(
+                self,
+                text,
+                *self.tri_single,
+            )
+            touched_multiline = True
         else:
-            start = delimiter.indexIn(text)
-            # Move past this match
-            add = delimiter.matchedLength()
+            in_multiline = False
 
-        # As long as there's a delimiter match on this line...
-        while start >= 0:
-            # Look for the ending delimiter
-            end = delimiter.indexIn(text, start + add)
-            # Ending delimiter on this line?
-            if end >= add:
-                length = end - start + add + delimiter.matchedLength()
-                self.setCurrentBlockState(0)
-            # No; multi-line string
-            else:
-                self.setCurrentBlockState(in_state)
-                length = len(text) - start + add
-            # Apply formatting
-            self.setFormat(start, length, style)
-            # Look for the next match
+        if not in_multiline and (prev_state == 2 or has_tri_double):
+            apply_multiline_highlighting(
+                self,
+                text,
+                *self.tri_double,
+            )
+            touched_multiline = True
 
-            start = delimiter.indexIn(text, start + length)
-
-        # Return True if still inside a multi-line string, False otherwise
-        if self.currentBlockState() == in_state:
-            return True
-        else:
-            return False
-
-
+        # Apply whitespace formatting once per contiguous run (including inside strings/comments/docstrings)
+        if ' ' in text or '\t' in text or touched_multiline:
+            for match in self.whitespace_regex.finditer(text):
+                start, end = match.span()
+                self.setFormat(start, end - start, self.whitespace_format)

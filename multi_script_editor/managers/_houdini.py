@@ -1,76 +1,64 @@
-import os, sys, re
-main = __import__('__main__')
-hou = main.__dict__['hou']
-import hqt
-reload (hqt)
-from managers.completeWidget import contextCompleterClass
+import re
 
-path = os.path.join(os.path.dirname(__file__), 'houdini')
+import hou
 
-ns = main.__dict__
-for mod in [os.path.splitext(x)[0] for x in os.listdir(path)]:
-    if not mod in ns:
-        try:
-            exec 'import ' + mod in ns
-        except:
-            pass
-
-if not path in sys.path:
-    sys.path.insert(0, path)
+from multi_script_editor import managers
+from multi_script_editor.vendor.Qt.QtCore import Qt
+from multi_script_editor.vendor.Qt.QtWidgets import QAction, QMenu
 
 from multi_script_editor import scriptEditor
-reload(scriptEditor)
 
+_houdini_window = None
+
+def getMainWindow():
+    return hou.qt.mainWindow()
 
 def show(*args, **kwargs):
-    hqt.show(scriptEditor.scriptEditorClass, *args, **kwargs)
+    global _houdini_window
 
-def get_widget():
-    widget = scriptEditor.scriptEditorClass()
-    widget.setStyleSheet('')            
-    widget.setStyleSheet( hqt.get_h14_style() )
-    return widget
+    if _houdini_window is None:
+        parent = getMainWindow()
+        editor = scriptEditor.create_editor_instance(parent)
 
+        if managers._s == "l":
+            editor.setParent(parent, Qt.Dialog)
 
-# EXAMPLE SHELF BUTTON
-# H13
-# path = 'path/to/MultiScriptEditor_module'
-# # example c:/houdini/python/lib
-# if not path in sys.path:
-#     sys.path.append(path)
-# import multi_script_editor
-# reload(multi_script_editor)
-# multi_script_editor.showHoudini(ontop=1)
+        _houdini_window = editor
+    else:
+        editor = _houdini_window
 
-# H14
-#import sys
-# path = 'path/to/MultiScriptEditor_module'
-# # example c:/houdini/python/lib
-# if not path in sys.path:
-#     sys.path.append(path)
-# import multi_script_editor
-# reload(multi_script_editor)
-# multi_script_editor.showHoudini(name='Multi Script Editor',replacePyPanel=1, hideTitleMenu=0)
-
-
+    editor.show()
+    return editor
 
 
 ###################### CONTEXT FUNCTIONS
 
-# def saveToNode(code, node):
-#     definition = node.type().definition()
-#     definition.sections()["PythonCook"].setContents(code)
-# saveToNode('import hou',hou.selectedNodes()[0])
+def get_all_definitions():
+    names = set()
+    for category in hou.nodeTypeCategories().values():
+        names.update(category.nodeTypes().keys())
+    return list(names)
 
-def getAllDifinitions():
-    names = []
-    for key in hou.nodeTypeCategories().keys():
-        names += hou.nodeTypeCategories()[key].nodeTypes().keys()
-    names = list(set(names))
-    return names
 
-roots = ['obj', 'shop', 'ch', 'vex', 'img', 'out']
-nodes = list(set(getAllDifinitions()))
+roots = ['obj', 'stage', 'mat', 'ch', 'vex', 'img', 'cop', 'tasks', 'out']
+_nodes = None
+
+
+def _get_node_types():
+    global _nodes
+    if _nodes is None:
+        _nodes = get_all_definitions()
+    return _nodes
+
+
+def _get_root_contexts():
+    root_node = hou.node('/')
+    if root_node is not None:
+        children = [child.name() for child in root_node.children()]
+        if children:
+            return children
+    return roots
+
 
 def completer(line, ns):
     # node types
@@ -80,12 +68,13 @@ def completer(line, ns):
         m = re.search(p, line)
         if m:
             name = m.group(1)
+            node_types = _get_node_types()
             if name:
-                auto = [x for x in nodes if x.lower().startswith(name.lower())]
+                auto = [x for x in node_types if x.lower().startswith(name.lower())]
             else:
-                auto = nodes
-            l = len(name)
-            return [contextCompleterClass(x, x[l:], True) for x in auto], None
+                auto = node_types
+            prefix_len = len(name)
+            return [(x, x[prefix_len:], True) for x in auto], None
     # absolute path
     p = r"(?<=['\"]{1})(/[\w/]*)$"
     m = re.search(p, line)
@@ -99,20 +88,21 @@ def completer(line, ns):
 def getChildrenFromPath(path):
     sp = path.rsplit('/', 1)
     if not sp[0]: # rootOnly
+        root_contexts = _get_root_contexts()
         if sp[1]:
-            nodes = [contextCompleterClass(x, x[len(sp[1]):]) for x in roots if x.startswith(sp[1])]
+            nodes = [(x, x[len(sp[1]):], None) for x in root_contexts if x.startswith(sp[1])]
             return nodes, None
         else:
-            nodes = [contextCompleterClass(x, x) for x in roots]
+            nodes = [(x, x, None) for x in root_contexts]
             return nodes, None
     # add parms
     else:
         node = hou.node(sp[0][1:])
         if node:
             nd = list(set([x.name() for x in node.children()]))
-            nodes = [contextCompleterClass(x, x[len(sp[1]):]) for x in sorted(nd) if x.startswith(sp[1])]
+            nodes = [(x, x[len(sp[1]):], None) for x in sorted(nd) if x.startswith(sp[1])]
             ch = list(set([x.name() for x in node.parms()] + [x.name() for x in node.parmTuples()]))
-            channels = [contextCompleterClass(x, x[len(sp[1]):]) for x in sorted(ch) if x.startswith(sp[1])]
+            channels = [(x, x[len(sp[1]):], None) for x in sorted(ch) if x.startswith(sp[1])]
             return nodes, channels
     return None, None
 
@@ -120,17 +110,29 @@ def contextMenu(parent):
     m = houdiniMenuClass(parent)
     return m
 
-class houdiniMenuClass(hqt.QMenu):
+class houdiniMenuClass(QMenu):
     def __init__(self, parent):
         super(houdiniMenuClass, self).__init__('Houdini', parent)
         self.par = parent
         self.setTearOffEnabled(1)
-        self.setWindowTitle('MSE %s Houdini' % self.par.ver)
-        self.addAction(hqt.QAction('Read From Node', parent, triggered=self.readFromNode))
-        self.addAction(hqt.QAction('Save To Node', parent, triggered=self.saveToNode))
+        self.setWindowTitle('MSE %s Houdini' % getattr(self.par, 'ver', ''))
+        act_read = QAction('Read From Node', parent, triggered=self.readFromNode)
+        act_read.setStatusTip("Read code from the selected Houdini node")
+        self.addAction(act_read)
+
+        act_save = QAction('Save To Node', parent, triggered=self.saveToNode)
+        act_save.setStatusTip("Save the current script to the selected Houdini node")
+        self.addAction(act_save)
+
         self.addSeparator()
-        self.addAction(hqt.QAction('Read from hou.session Sourse', parent, triggered=self.readFromSession))
-        self.addAction(hqt.QAction('Save to hou.session', parent, triggered=self.saveToSession))
+
+        act_read_session = QAction('Read from hou.session Source', parent, triggered=self.readFromSession)
+        act_read_session.setStatusTip("Read code from hou.session module source")
+        self.addAction(act_read_session)
+
+        act_save_session = QAction('Save to hou.session', parent, triggered=self.saveToSession)
+        act_save_session.setStatusTip("Save the current script to hou.session module source")
+        self.addAction(act_save_session)
 
 
 
@@ -139,9 +141,9 @@ class houdiniMenuClass(hqt.QMenu):
         if sel:
             res = self.getSectionsFromNode(sel[0])
             if not res:
-                hou.ui.displayMessage('Sections not found1')
+                hou.ui.displayMessage('Sections not found')
                 return
-            keys = res.keys()
+            keys = list(res.keys())
             s = hou.ui.selectFromList(keys, exclusive=1)
             if s:
                 source = res[keys[s[0]]]
@@ -162,9 +164,11 @@ class houdiniMenuClass(hqt.QMenu):
                 text = self.par.tab.getCurrentText()
                 curr = self.par.tab.currentTabName()
                 section = curr.split('|')[-1]
-                keys = res.keys()
+                keys = list(res.keys())
                 if section in keys:
                     d = (keys.index(section),)
+                elif section == 'python' and 'PythonSOP' in keys:
+                    d = (keys.index('PythonSOP'),)
                 else:
                     d = ()
                 s = hou.ui.selectFromList(keys,  default_choices=d,exclusive=1)
@@ -187,7 +191,7 @@ class houdiniMenuClass(hqt.QMenu):
         if Def:
             sections = Def.sections()
             for s in sections:
-                if not sections[s].name() in default:
+                if sections[s].name() not in default:
                     res[s] = sections[s]
         pySop = hou.parm(node.path() + '/python')
         if pySop:
@@ -205,7 +209,7 @@ class houdiniMenuClass(hqt.QMenu):
 
 
 def wrapDroppedText(namespace, text, event):
-    if event.keyboardModifiers() == hqt.Qt.AltModifier:
+    if event.keyboardModifiers() == Qt.AltModifier:
         syntax = []
         #node
         for node_parm in text.split(','):
@@ -229,4 +233,3 @@ def wrapDroppedText(namespace, text, event):
             return '\n'.join(syntax)
 
     return text
-

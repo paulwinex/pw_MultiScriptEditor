@@ -1,46 +1,44 @@
-main = __import__('__main__')
+import os
 import platform
+import re
+import sys
 
+main = __import__('__main__')
 
 #######  COMPLETERS  ##############################################
 
 # NUKE
 def nukeCompleter(*args):
-    from managers import _nuke
+    from . import _nuke
     return _nuke.completer(*args)
 
 def getNukeContextMenu(*args):
-    from managers import _nuke
-    reload(_nuke)
+    from . import _nuke
     return _nuke.contextMenu(*args)
 ###################################################################
 
 # HOUDINI
 def houdiniCompleter(*args):
-    from managers import _houdini
+    from . import _houdini
     return _houdini.completer(*args)
 def getHoudiniContextMenu(*args):
-    from managers import _houdini
-    reload(_houdini)
+    from . import _houdini
     return _houdini.contextMenu(*args)
 def houdiniDropEvent(*args):
-    from managers import _houdini
-    reload(_houdini)
+    from . import _houdini
     return _houdini.wrapDroppedText(*args)
 ###################################################################
 
 # MAYA
 def mayaCompleter(*args):
-    from managers import _maya
-    reload(_maya)
+    from . import _maya
     return _maya.completer(*args)
 
 def mayaDropEvent(*args):
-    from managers import _maya
+    from . import _maya
     return _maya.wrapDroppedText(*args)
 def getMayaContextMenu(*args):
-    from managers import _maya
-    reload(_maya)
+    from . import _maya
     return _maya.contextMenu(*args)
 ###################################################################
 
@@ -65,29 +63,94 @@ dropEvents = dict(
 autoImport = dict(
     hou='import hou\n',
     nuke='import nuke\n',
-    max='import MaxPlus\n'
+    blender='import bpy\n'
 )
-mayaDragTempData = 'maya_temp_drag_empty_Data'
-
-main_parent = None
 context = None
-if 'hou' in main.__dict__:
+
+
+exec_name = os.path.basename(sys.executable).lower()
+
+if 'hou' in main.__dict__ or 'houdini' in exec_name or 'hindie' in exec_name or 'hython' in exec_name:
     context = 'hou'
-    if main.__dict__['hou'].applicationVersion()[0] >= 15:
-         main_parent = main.__dict__['hou'].ui.mainQtWindow()
-elif 'cmds' in main.__dict__:
+    from . import _houdini
+elif 'cmds' in main.__dict__ or 'maya' in exec_name:
     context = 'maya'
-elif 'nuke' in main.__dict__:
+    from . import _maya
+elif 'nuke' in main.__dict__ or 'nuke' in exec_name:
     context = 'nuke'
-elif 'MaxPlus' in main.__dict__:
-    context = 'max'
+    from . import _nuke
+elif 'bpy' in sys.modules or 'blender' in exec_name:
+    context = 'blender'
+    from . import _blender as _blender
 
 
 
 
-if platform.system().lower() == 'windows':
-    _s = 'w'
-elif platform.system().lower() == 'darwin':
-    _s = 'x'
-else:
-    _s = 'l'
+_s = {
+    'windows': 'w',
+    'darwin': 'x',
+}.get(platform.system().lower(), 'l')
+
+
+def get_dcc_folder_name(dcc_context=None):
+    """Return the unified settings subfolder name for the given or active DCC."""
+    active = context if dcc_context is None else dcc_context
+    if active in ('maya', 'hou', 'nuke', 'blender'):
+        return active
+    return 'standalone'
+
+
+def normalize_dcc_version(dcc_context, raw_version):
+    """Normalize a host DCC version to a stable major/minor folder-safe key."""
+    if dcc_context not in ('maya', 'hou', 'nuke', 'blender') or raw_version is None:
+        return None
+    if isinstance(raw_version, (tuple, list)):
+        if len(raw_version) >= 2:
+            text = '{}.{}'.format(raw_version[0], raw_version[1])
+        elif len(raw_version) == 1:
+            text = str(raw_version[0])
+        else:
+            return None
+    else:
+        text = str(raw_version).strip()
+    if not text:
+        return None
+
+    if dcc_context == 'maya':
+        match = re.search(r'(?<!\d)(\d{4})(?!\d)', text) or re.search(r'(\d+(?:\.\d+)?)', text)
+    else:
+        match = re.search(r'(\d+\.\d+)', text) or re.search(r'(\d+)', text)
+    if not match:
+        return None
+
+    normalized = re.sub(r'[^0-9A-Za-z._-]', '_', match.group(1)).strip('._-')
+    return normalized or None
+
+
+def get_dcc_version(dcc_context=None):
+    """Query and normalize the running DCC version, or None for standalone."""
+    active = context if dcc_context is None else dcc_context
+    if active in (None, 'standalone'):
+        return None
+
+    raw = None
+    try:
+        if active == 'maya':
+            import maya.cmds as cmds
+            raw = cmds.about(version=True)
+        elif active == 'hou':
+            import hou
+            raw = hou.applicationVersionString()
+        elif active == 'nuke':
+            import nuke
+            if hasattr(nuke, 'NUKE_VERSION_MAJOR') and hasattr(nuke, 'NUKE_VERSION_MINOR'):
+                raw = '{}.{}'.format(nuke.NUKE_VERSION_MAJOR, nuke.NUKE_VERSION_MINOR)
+            else:
+                raw = getattr(nuke, 'NUKE_VERSION_STRING', '')
+        elif active == 'blender':
+            import bpy
+            raw = bpy.app.version
+    except Exception:
+        return None
+
+    return normalize_dcc_version(active, raw)

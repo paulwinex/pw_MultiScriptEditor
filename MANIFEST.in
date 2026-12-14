@@ -1,0 +1,6 @@
+include license.md
+include readme*.md
+include releaseNote.md
+recursive-include multi_script_editor *.cmd *.css *.html *.ico *.png *.pyi *.sh *.svg *.txt *.typed
+prune multi_script_editor/*.egg-info
+global-exclude *.py[cod]

@@ -1,3 +1,13 @@
+## v6.9.0
+### Breaking changes
+  - all internal imports are now fully qualified under the multi_script_editor package; the package directory is no longer added to sys.path, so the old implicit top-level names stop resolving (except when MSE is launched directly with run.cmd / run.sh / python path/to/scriptEditor.py)
+  - update user snippets, saved sessions and DCC shelf/menu scripts to the package-qualified names:
+    - from vendor.Qt... -> from multi_script_editor.vendor.Qt...
+    - from icons import icons -> from multi_script_editor.icons import icons
+    - from core... / from widgets... / from presenters... / from style... / from docs... / import scriptEditor -> prefix them with multi_script_editor.
+  - the stock "Qt: Basic Window" snippet now imports from multi_script_editor.vendor.Qt.QtWidgets; saved copies of the old snippet text must be updated manually or deleted to get the new default
+
+
 ## v2.1
 ### What new
 
