@@ -723,11 +723,17 @@ class outputClass(BaseTextWidgetMixin, QPlainTextEdit):
 
     def _populate_output_context_menu(self, menu, main_window):
         if hasattr(main_window, 'menubar'):
+            menubar_font = None
+            menubar_style = None
             try:
-                menu.setFont(main_window.menubar.font())
-                menu.setStyleSheet(main_window.menubar.styleSheet())
+                menubar_font = main_window.menubar.font()
+                menubar_style = main_window.menubar.styleSheet()
             except RuntimeError:
                 pass
+            if menubar_font is not None:
+                menu.setFont(menubar_font)
+            if menubar_style is not None:
+                menu.setStyleSheet(menubar_style)
 
         first_action = menu.actions()[0] if menu.actions() else None
         cursor = self.textCursor()
@@ -801,15 +807,30 @@ class outputClass(BaseTextWidgetMixin, QPlainTextEdit):
                 except RuntimeError:
                     pass
                 menu = None
+        used_fallback = False
         if menu is None:
             menu = self._build_fallback_context_menu()
             self._populate_output_context_menu(menu, main_window)
+            used_fallback = True
 
         self._active_context_menu = menu
         try:
-            menu.exec_(global_pos)
-        except RuntimeError:
-            return
+            try:
+                menu.exec_(global_pos)
+            except RuntimeError:
+                if used_fallback:
+                    return
+                try:
+                    menu.deleteLater()
+                except RuntimeError:
+                    pass
+                menu = self._build_fallback_context_menu()
+                self._populate_output_context_menu(menu, main_window)
+                self._active_context_menu = menu
+                try:
+                    menu.exec_(global_pos)
+                except RuntimeError:
+                    return
         finally:
             self._active_context_menu = None
             try:

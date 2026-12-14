@@ -183,12 +183,19 @@ class BaseTextWidgetMixin:
         return menu
 
     def _populate_context_menu(self, menu, main_win):
+        menu.actions()
         if hasattr(main_win, 'menubar'):
+            menubar_font = None
+            menubar_style = None
             try:
-                menu.setFont(main_win.menubar.font())
-                menu.setStyleSheet(main_win.menubar.styleSheet())
+                menubar_font = main_win.menubar.font()
+                menubar_style = main_win.menubar.styleSheet()
             except RuntimeError:
                 pass
+            if menubar_font is not None:
+                menu.setFont(menubar_font)
+            if menubar_style is not None:
+                menu.setStyleSheet(menubar_style)
 
         # Resolve file path for Git / File specific actions
         file_path = None
@@ -317,15 +324,30 @@ class BaseTextWidgetMixin:
                 except RuntimeError:
                     pass
                 menu = None
+        used_fallback = False
         if menu is None:
             menu = self._build_fallback_context_menu()
             self._populate_context_menu(menu, main_win)
+            used_fallback = True
 
         self._active_context_menu = menu
         try:
-            menu.exec_(global_pos)
-        except RuntimeError:
-            return
+            try:
+                menu.exec_(global_pos)
+            except RuntimeError:
+                if used_fallback:
+                    return
+                try:
+                    menu.deleteLater()
+                except RuntimeError:
+                    pass
+                menu = self._build_fallback_context_menu()
+                self._populate_context_menu(menu, main_win)
+                self._active_context_menu = menu
+                try:
+                    menu.exec_(global_pos)
+                except RuntimeError:
+                    return
         finally:
             self._active_context_menu = None
             try:
